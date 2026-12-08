@@ -28,6 +28,7 @@ import { ROOM_OPTIONS, rxApplies } from '../patientOptions';
 import { pollWhileVisible } from '../pageVisibility';
 import { groupClassesOn, collapseGroups, groupStatusText, inConflict, conflictSide, conflictName, GROUP_CARD_STATUS } from '../groupClasses';
 import { GroupClassModal, GroupClassForSession, BookingKindSwitch } from '../GroupClassModal';
+import { isPartialClosure, closureOverlap, closureRange, closedConflictText, closureHoursText } from '../closures';
 
 export const TIME_SLOTS = [];
 for (let h = 8; h <= 17; h++) {
@@ -348,9 +349,13 @@ export function computeConflicts(appointments, oooRecords, contractedGaps = [], 
     // 20 2026): a room, Center or Virtual. School and Home sessions can run
     // on a closed day; they still get the contracted-hours check below,
     // which the provider can okay as usual. (API: lib/cancelReason.js inOffice.)
+    // A part-day closure (Dec 2026) flags only sessions that overlap its
+    // hours -- wholly inside, or partly ('partly': it stays a normal session
+    // for billing, but the office should fix it). src/closures.js.
     const closed = !isOffsite(apt.treatment_area) ? closedByDate[apt.appointment_date] : null;
-    if (closed) {
-      pushSingle({ kind: 'closed', a: apt, closed, types: ['closed'] }, closed.date);
+    const overlap = closed ? closureOverlap(closed, range.start, range.end) : null;
+    if (overlap) {
+      pushSingle({ kind: 'closed', a: apt, closed, partly: overlap === 'partly', types: ['closed'] }, closed.date);
       return;
     }
     // Okayed by the provider or an admin (src/hoursOk.js): outside their
@@ -1355,7 +1360,11 @@ export function OutsideHoursStrip({ appointments, onOpen, title = 'Before 8 AM /
   );
 }
 
-export function ClosedDaySash({ reason, style }) {
+// `closure` (optional, from /office-hours/closed-dates): on a part-day
+// closure (Dec 2026) the sash covers only the closed hours on the 8 AM -
+// 6 PM grid (TIME_SLOTS, ROW_HEIGHT per half hour), and nothing when they
+// fall outside it.
+export function ClosedDaySash({ reason, style, closure = null }) {
   const ref = useRef(null);
   const [box, setBox] = useState(null);
   // Starts below the grid's header row (the <thead> of the table it's laid
@@ -1375,9 +1384,17 @@ export function ClosedDaySash({ reason, style }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const label = closedDayLabel(reason);
+  const hours = closureRange(closure);
+  const gridStart = timeToMinutes(TIME_SLOTS[0]);
+  const gridEnd = timeToMinutes(TIME_SLOTS[TIME_SLOTS.length - 1]) + 30;
+  const part = hours ? [Math.max(gridStart, hours[0]), Math.min(gridEnd, hours[1])] : null;
+  const vertical = part
+    ? { top: headerHeight + ((part[0] - gridStart) / 30) * ROW_HEIGHT, height: ((part[1] - part[0]) / 30) * ROW_HEIGHT }
+    : { top: headerHeight, bottom: 0 };
+  const label = hours ? `${closedDayLabel(reason)} \u00b7 ${closureHoursText(closure)}` : closedDayLabel(reason);
   const angle = box && box.w > 0 ? (Math.atan2(box.h, box.w) * 180) / Math.PI : 30;
   const length = box ? Math.hypot(box.w, box.h) + 200 : 0;
+  if (part && part[1] <= part[0]) return null;
   return (
     <div
       ref={ref}
@@ -1385,7 +1402,7 @@ export function ClosedDaySash({ reason, style }) {
       aria-label={label}
       title={label}
       style={{
-        position: 'absolute', top: headerHeight, bottom: 0, overflow: 'hidden', pointerEvents: 'none', zIndex: 18,
+        position: 'absolute', ...vertical, overflow: 'hidden', pointerEvents: 'none', zIndex: 18,
         background: 'color-mix(in srgb, var(--brand-primary) 3.5%, transparent)',
         ...style,
       }}
@@ -2175,7 +2192,7 @@ function ScheduleApp() {
       {closedInfo && viewMode === 'unassigned' && (
         <div style={{ marginBottom: 10, borderRadius: 10, background: 'var(--brand-tint4)', border: `1.5px solid ${BRAND.box}`, padding: '14px 16px', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
           <CalendarIcon size={16} color={BRAND.forest} />
-          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--brand-ink)' }}>{closedInfo.reason} — the office is closed on {selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.</span>
+          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--brand-ink)' }}>{closedInfo.reason} — the office is closed {isPartialClosure(closedInfo) ? `${closureHoursText(closedInfo)} ` : ''}on {selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.</span>
         </div>
       )}
 
@@ -2202,7 +2219,7 @@ function ScheduleApp() {
                 const m = range.start % 60;
                 const timeText = formatSlotLabel(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
                 const message = c.kind === 'closed'
-                  ? `${conflictName(c.a, c)} is scheduled at ${timeText} on a day the office is closed${c.closed.reason && c.closed.reason !== 'Office closed' ? ` (${c.closed.reason})` : ''}`
+                  ? closedConflictText(conflictName(c.a, c), timeText, c)
                   : c.kind === 'ooo'
                   ? `${conflictName(c.a, c)} is scheduled at ${timeText} while ${c.a.provider} is Out of Office (${c.ooo.type})`
                   : c.kind === 'contracted-gap'
@@ -2250,7 +2267,7 @@ function ScheduleApp() {
               const m = range.start % 60;
               const timeText = formatSlotLabel(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
               const message = c.kind === 'closed'
-                  ? `${conflictName(c.a, c)} is scheduled at ${timeText} on a day the office is closed${c.closed.reason && c.closed.reason !== 'Office closed' ? ` (${c.closed.reason})` : ''}`
+                  ? closedConflictText(conflictName(c.a, c), timeText, c)
                   : c.kind === 'ooo'
                 ? `${conflictName(c.a, c)} is scheduled at ${timeText} while ${c.a.provider} is Out of Office (${c.ooo.type}, ${formatSlotLabel(c.ooo.start_time.slice(0, 5))}–${formatSlotLabel(c.ooo.end_time.slice(0, 5))})`
                 : c.kind === 'contracted-gap'
@@ -2348,7 +2365,7 @@ function ScheduleApp() {
                         .slice()
                         .sort((a, b) => (a.appointment_status === 'Canceled' ? 1 : 0) - (b.appointment_status === 'Canceled' ? 1 : 0));
                       const oooMatches = viewMode === 'provider' ? oooCoveringSlot(colKey, time) : [];
-                      const contractedGapSegments = viewMode === 'provider' && !closedInfo ? gapSegmentsForSlot(contractedGapsByProvider[colKey], time, ROW_HEIGHT) : [];
+                      const contractedGapSegments = viewMode === 'provider' && (!closedInfo || isPartialClosure(closedInfo)) ? gapSegmentsForSlot(contractedGapsByProvider[colKey], time, ROW_HEIGHT) : [];
                       return (
                         <td
                           key={colKey}
@@ -2451,7 +2468,7 @@ function ScheduleApp() {
               })}
             </tbody>
           </table>
-          {closedInfo && <ClosedDaySash reason={closedInfo.reason} style={{ left: 64, right: 0 }} />}
+          {closedInfo && <ClosedDaySash reason={closedInfo.reason} closure={closedInfo} style={{ left: 64, right: 0 }} />}
           </div>
           {nowLineTop != null && <NowLine top={nowLineTop} now={now} />}
         </div>

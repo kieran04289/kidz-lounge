@@ -10,6 +10,7 @@ import { Card, Tag, PageHeader, StatStrip, Stat } from '../dashboardUi';
 import { INK, MUTED, SUBTLE, HAIRLINE, PAGE_BG, FONT, NUMERIC, ACCENT, buttonStyle } from '../uiTokens';
 import { AppointmentModal, OOOModal, dateToInputValue, formatSlotLabel } from './SchedulePage';
 import { MyHoursRequests } from '../HoursChangeRequests';
+import { isPartialClosure, closureHoursText } from '../closures';
 
 // My time: a personal dashboard for everything about your time at work --
 // balances and what they'll be, your week, what's coming up, your contracted
@@ -204,7 +205,7 @@ function WeekView({ weekStart, setWeekStart, days, isMobile, isProvider, onOpen 
           <div key={d.date} style={{ padding: '10px 0', borderTop: `1px solid ${HAIRLINE}` }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
               <span style={{ fontWeight: 600, fontSize: 13.5, color: d.date === today ? ACCENT : INK }}>{longDate(d.date)}{d.date === today ? ' (today)' : ''}</span>
-              <span style={{ fontSize: 11.5, color: MUTED }}>{d.closed ? d.closed : d.contract ? timeRange(d.contract.start_time, d.contract.end_time) : isProvider ? 'Not scheduled' : ''}</span>
+              <span style={{ fontSize: 11.5, color: MUTED }}>{d.closed ? d.closed : d.contract ? timeRange(d.contract.start_time, d.contract.end_time) : isProvider ? 'Not scheduled' : ''}{d.closedPart ? `${d.closed || d.contract || isProvider ? ' \u00b7 ' : ''}${d.closedPart.label}` : ''}</span>
             </div>
             {d.blocks.length === 0 && !d.closed && <div style={{ fontSize: 12, color: MUTED }}>Nothing booked</div>}
             {[...d.blocks].sort((a, b) => mins(a.start) - mins(b.start)).map((b, i) => {
@@ -255,6 +256,11 @@ function WeekView({ weekStart, setWeekStart, days, isMobile, isProvider, onOpen 
             ).filter(([a, z]) => z > a).map(([a, z]) => (
               <div key={a} title="Not contracted at this time" style={{ position: 'absolute', left: 0, right: 0, top: a, height: z - a, background: NOT_CONTRACTED_BG, pointerEvents: 'none' }} />
             ))}
+            {d.closedPart && topFor(d.closedPart.end_time) > topFor(d.closedPart.start_time) && (
+              <div title={d.closedPart.reason && d.closedPart.reason !== 'Office closed' ? `${d.closedPart.label} \u00b7 ${d.closedPart.reason}` : d.closedPart.label} style={{ position: 'absolute', left: 0, right: 0, top: topFor(d.closedPart.start_time), height: topFor(d.closedPart.end_time) - topFor(d.closedPart.start_time), zIndex: 3, background: 'color-mix(in srgb, var(--brand-primary) 3.5%, transparent)', display: 'flex', alignItems: 'center', overflow: 'hidden', pointerEvents: 'none' }}>
+                <span style={{ width: '100%', textAlign: 'center', padding: '6px 4px', background: 'color-mix(in srgb, var(--brand-primary) 13%, transparent)', borderTop: '2px solid color-mix(in srgb, var(--brand-primary) 35%, transparent)', borderBottom: '2px solid color-mix(in srgb, var(--brand-primary) 35%, transparent)', color: BRAND.brassText, fontSize: 10.5, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase' }}>{d.closedPart.label}</span>
+              </div>
+            )}
             {d.closed && (
               <div title={d.closed} style={{ position: 'absolute', inset: 0, zIndex: 3, background: 'color-mix(in srgb, var(--brand-primary) 3.5%, transparent)', display: 'flex', alignItems: 'center', overflow: 'hidden', pointerEvents: 'none' }}>
                 <span style={{ width: '100%', textAlign: 'center', padding: '8px 4px', background: 'color-mix(in srgb, var(--brand-primary) 13%, transparent)', borderTop: '2px solid color-mix(in srgb, var(--brand-primary) 35%, transparent)', borderBottom: '2px solid color-mix(in srgb, var(--brand-primary) 35%, transparent)', color: BRAND.brassText, fontSize: 10.5, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase' }}>{d.closed}</span>
@@ -514,7 +520,8 @@ export default function MyTimePage() {
     });
     data.closures.forEach(c => {
       if (c.closure_date < today || c.closure_date > addDays(today, 120)) return;
-      items.push({ date: c.closure_date, title: 'Office closed', accent: 'var(--brand-muted3)', accentBg: 'var(--brand-gray)', detail: c.reason || longDate(c.closure_date) });
+      const hours = isPartialClosure(c) ? `${closureHoursText(c)}${c.reason ? ` \u00b7 ${c.reason}` : ''}` : null;
+      items.push({ date: c.closure_date, title: 'Office closed', accent: 'var(--brand-muted3)', accentBg: 'var(--brand-gray)', detail: hours || c.reason || longDate(c.closure_date) });
     });
     items.sort((a, b) => a.date.localeCompare(b.date));
 
@@ -525,7 +532,7 @@ export default function MyTimePage() {
 
   const days = useMemo(() => {
     if (!data) return [];
-    const closedByDate = Object.fromEntries(week.closed.map(c => [c.date, c.reason]));
+    const closedByDate = Object.fromEntries(week.closed.map(c => [c.date, c]));
     const closureDates = new Set(data.closures.map(c => c.closure_date));
     const list = [];
     for (let i = 0; i < 7; i++) {
@@ -552,16 +559,25 @@ export default function MyTimePage() {
       }
       // Only a specific closure date gets the hatched "closed" treatment --
       // a normally-closed weekday (weekends) is just left off the grid.
-      const closed = closureDates.has(date) ? (closedByDate[date] || 'Office closed') : null;
+      // A part-day closure (Dec 2026) shades only its hours: closedPart.
+      const closure = closureDates.has(date) ? closedByDate[date] || { reason: 'Office closed' } : null;
+      const closed = closure && !isPartialClosure(closure) ? (closure.reason || 'Office closed') : null;
+      const closedPart = closure && isPartialClosure(closure) ? { ...closure, label: `Closed ${closureHoursText(closure)}` } : null;
       const weekendEmpty = (wd === 0 || wd === 6) && !contract && blocks.length === 0;
       const booked = blocks.filter(b => b.type === 'Appointment' && !b.canceled).length;
-      list.push({ date, contract, blocks, closed, hide: weekendEmpty, bookedLabel: isProvider && booked ? `${booked} session${booked === 1 ? '' : 's'}` : '' });
+      list.push({ date, contract, blocks, closed, closedPart, hide: weekendEmpty, bookedLabel: isProvider && booked ? `${booked} session${booked === 1 ? '' : 's'}` : '' });
     }
     return list.filter(d => !d.hide);
   }, [data, week, weekStart, isProvider, user]);
 
   const contractedThisWeek = useMemo(
-    () => days.reduce((s, d) => s + (d.contract && !d.closed ? (mins(d.contract.end_time) - mins(d.contract.start_time)) / 60 : 0), 0),
+    () => days.reduce((s, d) => {
+      if (!d.contract || d.closed) return s;
+      const [a, z] = [mins(d.contract.start_time), mins(d.contract.end_time)];
+      // Less the closed hours of a part-day closure.
+      const shut = d.closedPart ? Math.max(0, Math.min(z, mins(d.closedPart.end_time)) - Math.max(a, mins(d.closedPart.start_time))) : 0;
+      return s + (z - a - shut) / 60;
+    }, 0),
     [days],
   );
 

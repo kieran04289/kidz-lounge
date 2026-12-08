@@ -16,6 +16,7 @@ import Linkify from '../Linkify';
 import { allowedBalanceTypes } from '../employment';
 import LinkTextarea from '../LinkTextarea';
 import { HoursRequestsAdmin } from '../HoursChangeRequests';
+import { closureHoursText } from '../closures';
 
 // Building blocks for the pages under the username menu (My profile,
 // My time, ADMIN). This file used to be the single "/me" page; the pages
@@ -1209,6 +1210,10 @@ export function OfficeHoursTab({ isMobile, embedded }) {
   const [newClosureReason, setNewClosureReason] = useState('');
   // Holiday (H on the billing sheet) or emergency closure (Z).
   const [newClosureType, setNewClosureType] = useState('holiday');
+  // Part of the day only (Dec 2026), e.g. closing at 1:00 on Christmas Eve.
+  // Both blank = the whole day.
+  const [newClosureFrom, setNewClosureFrom] = useState('');
+  const [newClosureTo, setNewClosureTo] = useState('');
   const [error, setError] = useState(null);
 
   const load = useCallback(async () => {
@@ -1237,14 +1242,25 @@ export function OfficeHoursTab({ isMobile, embedded }) {
 
   const handleAddClosure = async () => {
     if (!newClosureDate) { setError('Pick a date first.'); return; }
+    if (!!newClosureFrom !== !!newClosureTo) { setError('Enter both a from and a to time, or leave both blank for the whole day.'); return; }
+    if (newClosureFrom && newClosureFrom >= newClosureTo) { setError('The from time must be before the to time.'); return; }
     setError(null);
     try {
-      await api.addOfficeClosure(newClosureDate, newClosureReason || null, newClosureType);
+      await api.addOfficeClosure(newClosureDate, newClosureReason || null, newClosureType, newClosureFrom || null, newClosureTo || null);
     } catch (err) {
       setError(err.message); return;
     }
-    setNewClosureDate(''); setNewClosureReason(''); setNewClosureType('holiday');
+    setNewClosureDate(''); setNewClosureReason(''); setNewClosureType('holiday'); setNewClosureFrom(''); setNewClosureTo('');
     load();
+  };
+
+  // Picking a from time fills the to time with that day's closing time.
+  const handleClosureFrom = (v) => {
+    setNewClosureFrom(v);
+    if (v && !newClosureTo && newClosureDate) {
+      const close = hoursByWeekday[new Date(`${newClosureDate}T00:00:00`).getDay()]?.close_time?.slice(0, 5);
+      if (close && close > v) setNewClosureTo(close);
+    }
   };
 
   const handleRemoveClosure = async (id) => { await api.deleteOfficeClosure(id); load(); };
@@ -1288,7 +1304,9 @@ export function OfficeHoursTab({ isMobile, embedded }) {
 
       <p style={sectionHeaderStyle()}>Closure dates</p>
       <p style={{ fontSize: 12.5, color: BRAND.muted, marginBottom: 14, maxWidth: 520 }}>
-        A specific date the office is fully closed -- creates an all-day Unavailable block for every provider.
+        A specific date the office is closed. Leave the times blank for the whole day, or set from and to for part
+        of it (e.g. closing at 1:00 on Christmas Eve). In-office sessions wholly inside the closed hours bill as
+        H / Z; ones that run into them are flagged on the schedule. School and Home sessions aren't affected.
       </p>
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         <DateField style={inputStyle} floating value={newClosureDate} onChange={setNewClosureDate} ariaLabel="Closure date" />
@@ -1296,6 +1314,8 @@ export function OfficeHoursTab({ isMobile, embedded }) {
           <option value="holiday">Holiday</option>
           <option value="emergency">Emergency closure</option>
         </select>
+        <TimeField style={inputStyle} floating clearable anyTime ariaLabel="Closed from (blank = all day)" placeholder="From (all day)" value={newClosureFrom} onChange={handleClosureFrom} />
+        <TimeField style={inputStyle} floating clearable anyTime ariaLabel="Closed until" placeholder="To" value={newClosureTo} onChange={setNewClosureTo} />
         <input placeholder="Reason (optional)" style={{ ...inputStyle, flex: 1, minWidth: 160 }} value={newClosureReason} onChange={e => setNewClosureReason(e.target.value)} />
         <button onClick={handleAddClosure} style={{ padding: isMobile ? '9px 14px' : '6px 14px', borderRadius: 6, fontSize: 13, fontWeight: 600, border: 'none', background: BRAND.forest, color: 'white', cursor: 'pointer' }}>
           Add closure
@@ -1308,7 +1328,7 @@ export function OfficeHoursTab({ isMobile, embedded }) {
         ) : (
           closures.map((c, i) => (
             <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: i < closures.length - 1 ? '1px solid #f1f2f4' : 'none' }}>
-              <span style={{ fontSize: 13, color: 'var(--brand-ink)' }}>{formatDate(c.closure_date)}{c.closure_type === 'emergency' ? ' · Emergency closure' : ' · Holiday'}{c.reason ? ` \u2014 ${c.reason}` : ''}</span>
+              <span style={{ fontSize: 13, color: 'var(--brand-ink)' }}>{formatDate(c.closure_date)}{c.start_time && c.end_time ? ` \u00b7 Closed ${closureHoursText(c)}` : ''}{c.closure_type === 'emergency' ? ' · Emergency closure' : ' · Holiday'}{c.reason ? ` \u2014 ${c.reason}` : ''}</span>
               <button onClick={() => handleRemoveClosure(c.id)} style={{ padding: '4px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600, border: `1px solid ${BORDER}`, background: 'white', color: '#991B1B', cursor: 'pointer' }}>Remove</button>
             </div>
           ))

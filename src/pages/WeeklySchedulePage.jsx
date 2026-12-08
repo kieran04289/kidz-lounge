@@ -26,6 +26,7 @@ import { saveDrop, movedFields, isMissedAppt } from '../scheduleDrag';
 import { pollWhileVisible } from '../pageVisibility';
 import { collapseGroups, inConflict, conflictName } from '../groupClasses';
 import { GroupClassModal } from '../GroupClassModal';
+import { isPartialClosure, closedConflictText } from '../closures';
 
 // Phone/tablet header controls: one height, big enough to tap.
 const MOBILE_CONTROL_H = 38;
@@ -563,7 +564,7 @@ export default function WeeklySchedulePage() {
                 const m = range.start % 60;
                 const timeText = formatSlotLabel(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
                 const message = c.kind === 'closed'
-                  ? `${conflictName(c.a, c)} is scheduled at ${timeText} on a day the office is closed${c.closed.reason && c.closed.reason !== 'Office closed' ? ` (${c.closed.reason})` : ''}`
+                  ? closedConflictText(conflictName(c.a, c), timeText, c)
                   : c.kind === 'ooo'
                   ? `${conflictName(c.a, c)} is scheduled at ${timeText} while ${activeProvider} is Out of Office (${c.ooo.type})`
                   : c.kind === 'contracted-gap'
@@ -619,7 +620,7 @@ export default function WeeklySchedulePage() {
                 const m = range.start % 60;
                 const timeText = formatSlotLabel(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
                 const message = c.kind === 'closed'
-                  ? `${conflictName(c.a, c)} is scheduled at ${timeText} on a day the office is closed${c.closed.reason && c.closed.reason !== 'Office closed' ? ` (${c.closed.reason})` : ''}`
+                  ? closedConflictText(conflictName(c.a, c), timeText, c)
                   : c.kind === 'ooo'
                   ? `${conflictName(c.a, c)} is scheduled at ${timeText} while ${activeProvider} is Out of Office (${c.ooo.type})`
                   : c.kind === 'contracted-gap'
@@ -692,7 +693,7 @@ export default function WeeklySchedulePage() {
                         .slice()
                         .sort((a, b) => (a.appointment_status === 'Canceled' ? 1 : 0) - (b.appointment_status === 'Canceled' ? 1 : 0));
                       const oooMatches = oooForDaySlot(d.dateStr, time);
-                      const contractedGapSegments = closedByDate[d.dateStr] ? [] : gapSegmentsForSlot(contractedGaps.find(g => g.date === d.dateStr)?.gaps, time, ROW_HEIGHT);
+                      const contractedGapSegments = closedByDate[d.dateStr] && !isPartialClosure(closedByDate[d.dateStr]) ? [] : gapSegmentsForSlot(contractedGaps.find(g => g.date === d.dateStr)?.gaps, time, ROW_HEIGHT);
                       return (
                         <td
                           key={d.dateStr}
@@ -783,6 +784,7 @@ export default function WeeklySchedulePage() {
             <ClosedDaySash
               key={d.dateStr}
               reason={closedByDate[d.dateStr].reason}
+              closure={closedByDate[d.dateStr]}
               style={{ left: `calc(64px + (100% - 64px) * ${i} / ${daysToShow.length})`, width: `calc((100% - 64px) / ${daysToShow.length})` }}
             />
           ))}

@@ -328,7 +328,8 @@ export const api = {
   getContractedGapsBatch: (start, end) => request(`/providers/contracted-gaps-batch?start=${start}&end=${end}`),
   setOfficeHours: (record) => request('/office-hours', { method: 'PUT', body: JSON.stringify(record) }),
   getOfficeClosures: () => request('/office-closures'),
-  addOfficeClosure: (closureDate, reason, closureType = 'holiday') => request('/office-closures', { method: 'POST', body: JSON.stringify({ closure_date: closureDate, reason, closure_type: closureType }) }),
+  // startTime / endTime ("HH:MM"): part of the day only (Dec 2026); omit both for all day.
+  addOfficeClosure: (closureDate, reason, closureType = 'holiday', startTime = null, endTime = null) => request('/office-closures', { method: 'POST', body: JSON.stringify({ closure_date: closureDate, reason, closure_type: closureType, start_time: startTime, end_time: endTime }) }),
 
   // ---- Billing (routes/billing.js) ----
   // A provider's caseload now: patient, program, status, next appointment.
