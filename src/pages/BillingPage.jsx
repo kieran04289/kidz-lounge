@@ -12,7 +12,13 @@ import BillingAttention from '../BillingAttention';
 import { featureOn } from '../brand';
 import { INK, MUTED, SUBTLE, HAIRLINE, PAGE_BG, FONT, NUMERIC, TONES, buttonStyle } from '../uiTokens';
 import { useStickyHeight, STACK_TOP } from '../stickyLayout';
+
 import { statusColor } from './SchedulePage';
+
+// The billing sheet's closures carry start / end (minutes past midnight) on
+// a part-day closure (Dec 2026; API lib/closures.js): " 1:00 PM – 6:00 PM".
+const clockOf = (m) => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
+const closureTimes = (c) => (c && c.start != null && c.end != null ? ` ${clockOf(c.start)} \u2013 ${clockOf(c.end)}` : '');
 
 // Billing: one provider's month, laid out like the paper billing invoice
 // (kidz-lounge-api routes/billing.js). Same access as the Weekly view:
@@ -411,7 +417,7 @@ export default function BillingPage({ section = 'payroll' }) {
                     <th style={head} title="C center (a room, or offsite at a center), S school, H home">Setting</th>
                     {days.map(d => (
                       <th key={d} style={{ ...head, minWidth: 24, textAlign: 'center', padding: '6px 2px', background: dayBg(d) || head.background }}
-                        title={sheet.closures[dateOf(d)] ? `Office closed${sheet.closures[dateOf(d)].reason ? `: ${sheet.closures[dateOf(d)].reason}` : ''}` : undefined}>
+                        title={sheet.closures[dateOf(d)] ? `Office closed${closureTimes(sheet.closures[dateOf(d)])}${sheet.closures[dateOf(d)].reason ? `: ${sheet.closures[dateOf(d)].reason}` : ''}` : undefined}>
                         {d}
                       </th>
                     ))}
